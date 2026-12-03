@@ -1,6 +1,22 @@
 version: '3.8'
 
 services:
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: deps
+    container_name: reserving_items_migrate
+    command: sh -c "npx prisma generate && npx prisma migrate deploy"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres_password@db:5432/reserving_items
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - app-network
+
   app:
     build:
       context: .
@@ -14,10 +30,11 @@ services:
       - DATABASE_URL=postgresql://postgres:postgres_password@db:5432/reserving_items
       - NEXTAUTH_SECRET=${NEXTAUTH_SECRET:-change-me-in-production}
       - NEXTAUTH_URL=http://localhost:3000
-    command: sh -c "npx prisma migrate deploy && node server.js"
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - app-network
 
