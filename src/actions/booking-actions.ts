@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
+import prisma, { serializeDecimal } from "@/lib/prisma";
 
 type StatusAction =
   | "CONFIRMED"
@@ -12,7 +13,7 @@ type StatusAction =
   | "COMPLETED";
 
 /**
- * Базовая функция обновления статуса бронирования через API.
+ * Базовая функция обновления статуса бронирования через Prisma напрямую.
  */
 async function _updateBookingStatus(
   bookingId: string,
@@ -24,24 +25,108 @@ async function _updateBookingStatus(
     return { ok: false, error: "Требуется аутентификация" };
   }
 
-  const res = await fetch(`/api/bookings/${bookingId}/status`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-      cache: "no-store",
-    }
-  );
+  try {
+    const booking = await prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { item: true },
+    });
 
-  if (!res.ok) {
-    const data = await res.json();
-    return { ok: false, error: data.error ?? "Ошибка при обновлении статуса" };
+    if (!booking) {
+      return { ok: false, error: "Бронирование не найдено" };
+    }
+
+    // Проверка прав доступа
+    const isRenter = booking.renterId === session.user.id;
+    const isOwner = booking.item.ownerId === session.user.id;
+
+    if (!isRenter && !isOwner) {
+      return { ok: false, error: "Нет прав доступа" };
+    }
+
+    await prisma.booking.update({
+      where: { id: bookingId },
+      data: { status },
+    });
+
+    revalidatePath("/bookings/my");
+    revalidatePath("/bookings/received");
+    revalidatePath(`/bookings/${bookingId}`);
+
+    return { ok: true };
+  } catch (error) {
+    console.error('Error updating booking status:', error);
+    return { ok: false, error: "Ошибка при обновлении статуса" };
+  }
+}
+
+/**
+ * Получить мои брони как арендатора.
+ */
+export async function getMyBookings() {
+  const session = await auth();
+
+  if (!session || !session.user?.id) {
+    return { bookings: [], error: "Требуется аутентификация" };
   }
 
-  revalidatePath("/bookings/my");
-  revalidatePath("/bookings/received");
-  revalidatePath(`/bookings/${bookingId}`);
+  try {
+    const bookings = await prisma.booking.findMany({
+      where: {
+        renterId: session.user.id,
+      },
+      include: {
+        item: true,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
 
-  return { ok: true };
+    return { bookings: serializeDecimal(bookings) as unknown[], error: null };
+  } catch (error) {
+    console.error('Error fetching my bookings:', error);
+    return { bookings: [], error: "Не удалось загрузить брони" };
+  }
+}
+
+/**
+ * Получить входящие брони (для владельца вещи).
+ */
+export async function getReceivedBookings() {
+  const session = await auth();
+
+  if (!session || !session.user?.id) {
+    return { bookings: [], error: "Требуется аутентификация" };
+  }
+
+  try {
+    const bookings = await prisma.booking.findMany({
+      where: {
+        item: {
+          ownerId: session.user.id,
+        },
+      },
+      include: {
+        renter: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            avatarUrl: true,
+          },
+        },
+        item: true,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    return { bookings: serializeDecimal(bookings) as unknown[], error: null };
+  } catch (error) {
+    console.error('Error fetching received bookings:', error);
+    return { bookings: [], error: "Не удалось загрузить брони" };
+  }
 }
 
 /**

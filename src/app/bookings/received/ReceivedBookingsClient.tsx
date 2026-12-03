@@ -9,7 +9,7 @@ interface Booking {
   renterId: string;
   startDate: string;
   endDate: string;
-  totalAmount: { toNumber?: () => number } | number;
+  totalAmount: number;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -82,10 +82,7 @@ function BookingCard({ booking }: { booking: Booking }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
-  const totalAmount =
-    typeof booking.totalAmount === "number"
-      ? booking.totalAmount
-      : (booking.totalAmount as { toNumber: () => number }).toNumber();
+  const totalAmount = booking.totalAmount;
   const startDate = new Date(booking.startDate).toLocaleDateString("ru-RU");
   const endDate = new Date(booking.endDate).toLocaleDateString("ru-RU");
   const renterName = booking.renter.name || booking.renter.email;

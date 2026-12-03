@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
-import { updateBookingStatus } from "@/actions/booking-actions";
+import { updateBookingStatus, getMyBookings } from "@/actions/booking-actions";
 import { Suspense } from "react";
 
 interface Booking {
@@ -10,7 +10,7 @@ interface Booking {
   renterId: string;
   startDate: string;
   endDate: string;
-  totalAmount: { toNumber?: () => number } | number;
+  totalAmount: number;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -61,24 +61,12 @@ async function loadBookings() {
     redirect("/login");
   }
 
-  const res = await fetch(
-    `${process.env.NEXTAUTH_URL ?? "http://localhost:3000"}/api/bookings/my`,
-    {
-      cache: "no-store",
-    }
-  );
-  if (!res.ok) {
-    return { bookings: [] as Booking[], error: "Не удалось загрузить брони" };
-  }
-  const bookings = (await res.json()) as Booking[];
-  return { bookings, error: null };
+  const { bookings, error } = await getMyBookings();
+  return { bookings: bookings as Booking[], error };
 }
 
 function BookingCard({ booking }: { booking: Booking }) {
-  const totalAmount =
-    typeof booking.totalAmount === "number"
-      ? booking.totalAmount
-      : (booking.totalAmount as { toNumber: () => number }).toNumber();
+  const totalAmount = booking.totalAmount;
   const startDate = new Date(booking.startDate).toLocaleDateString("ru-RU");
   const endDate = new Date(booking.endDate).toLocaleDateString("ru-RU");
 

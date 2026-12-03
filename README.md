@@ -289,6 +289,16 @@ reserving_items/
 - `GET /api/bookings/[id]/messages` — получение сообщений чата
 - `POST /api/bookings/[id]/messages` — отправка сообщения
 
+### Server Actions (бронирования)
+- `getMyBookings()` — загрузка моих бронирований напрямую через Prisma (без зависимости от NEXTAUTH_URL)
+- `getReceivedBookings()` — загрузка входящих бронирований напрямую через Prisma
+- `updateBookingStatus()` — обновление статуса брони
+- `confirmReceipt()` — подтверждение получения вещи
+- `confirmReturn()` — подтверждение возврата вещи
+- `cancelBooking()` — отмена брони
+
+> **Важно**: Страницы `/bookings/my` и `/bookings/received` используют Server Actions для загрузки данных, что устраняет зависимость от переменной `NEXTAUTH_URL` и работает корректно на production без дополнительных настроек.>>>>>>> REPLACE
+
 ### Отзывы
 - `GET /api/reviews` — список отзывов
 - `POST /api/reviews` — создание отзыва

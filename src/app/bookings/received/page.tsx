@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { getReceivedBookings } from "@/actions/booking-actions";
 import ReceivedBookingsClient from "./ReceivedBookingsClient";
 
 interface Booking {
@@ -8,7 +9,7 @@ interface Booking {
   renterId: string;
   startDate: string;
   endDate: string;
-  totalAmount: { toNumber?: () => number } | number;
+  totalAmount: number;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -29,16 +30,12 @@ async function loadBookings(): Promise<Booking[]> {
     redirect("/login");
   }
 
-  const res = await fetch(
-    `${process.env.NEXTAUTH_URL ?? "http://localhost:3000"}/api/bookings/received`,
-    {
-      cache: "no-store",
-    }
-  );
-  if (!res.ok) {
+  const { bookings, error } = await getReceivedBookings();
+  if (error) {
+    console.error('[bookings/received] Error loading bookings:', error);
     return [];
   }
-  return (await res.json()) as Booking[];
+  return bookings as Booking[];
 }
 
 export default async function ReceivedBookingsPage() {
