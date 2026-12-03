@@ -20,7 +20,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     container_name: reserving_items_app
+    command: node server.js
     restart: unless-stopped
     ports:
       - "3000:3000"
