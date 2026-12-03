@@ -56,3 +56,17 @@ USER nextjs
 
 # Start the application
 CMD ["node", "server.js"]
+
+# Stage 4: Migrator
+FROM node:20-alpine AS migrator
+WORKDIR /app
+
+# Copy dependencies from deps stage
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/package.json ./package.json
+
+# Copy Prisma schema
+COPY prisma/ ./prisma/
+
+# Run migrations
+CMD ["sh", "-c", "npx prisma generate && npx prisma migrate deploy"]
