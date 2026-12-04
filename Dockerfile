@@ -34,6 +34,9 @@ RUN adduser --system --uid 1001 nextjs
 
 # Copy necessary files from builder
 COPY --from=builder /app/public ./public
+
+# Create uploads directory for runtime image storage
+RUN mkdir -p /app/public/uploads && chown -R nextjs:nodejs /app/public/uploads
 COPY --from=builder /app/package.json ./package.json
 
 # Use standalone output if available (Next.js standalone mode)

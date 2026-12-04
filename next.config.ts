@@ -5,6 +5,11 @@ const nextConfig: NextConfig = {
   // cacheComponents: true, // Disabled — conflicts with next-auth headers() in edge runtime
   // partialPrefetching: true, // Disabled — requires cacheComponents
   output: 'standalone',
+  experimental: {
+    serverActions: {
+      bodySizeLimit: '50mb',
+    },
+  },
   turbopack: {
     rules: {
       "*.css": {

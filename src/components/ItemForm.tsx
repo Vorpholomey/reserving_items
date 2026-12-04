@@ -1,9 +1,14 @@
 'use client';
 
-import { useState, useEffect, useCallback, type FormEvent } from 'react';
+import { useState, useEffect, useCallback, useRef, type FormEvent, type ChangeEvent } from 'react';
 import { createItem, type CreateItemInput } from '@/actions/item-actions';
+import { uploadImages } from '@/actions/upload-actions';
 import { useRouter } from 'next/navigation';
 import LocationPicker from './LocationPicker';
+
+const MAX_FILES = 10;
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/bmp'];
 
 export default function ItemForm() {
   const router = useRouter();
@@ -12,7 +17,6 @@ export default function ItemForm() {
   const [pricePerDay, setPricePerDay] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
   const [category, setCategory] = useState('');
-  const [images, setImages] = useState(['']);
   const [latitude, setLatitude] = useState<number | undefined>(undefined);
   const [longitude, setLongitude] = useState<number | undefined>(undefined);
   const [locationStatus, setLocationStatus] = useState<'loading' | 'success' | 'error'>('loading');
@@ -20,6 +24,12 @@ export default function ItemForm() {
   const [manualLocation, setManualLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Image upload state
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const fetchLocation = useCallback(() => {
     if (!navigator.geolocation) {
@@ -51,23 +61,126 @@ export default function ItemForm() {
     setManualLocation({ lat, lng });
   }, []);
 
-  const addImageField = () => {
-    setImages((prev) => [...prev, '']);
+  // ─── Image handling ──────────────────────────────────────────
+
+  // Cleanup preview URLs on unmount
+  useEffect(() => {
+    return () => {
+      previewUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [previewUrls]);
+
+  const validateFile = (file: File): string | null => {
+    if (!ALLOWED_TYPES.includes(file.type)) {
+      return `Файл "${file.name}" имеет неподдерживаемый формат. Разрешены: JPG, PNG, BMP`;
+    }
+    if (file.size > MAX_FILE_SIZE) {
+      return `Файл "${file.name}" превышает 5 MB`;
+    }
+    if (file.size === 0) {
+      return `Файл "${file.name}" является пустым`;
+    }
+    return null;
   };
 
-  const removeImageField = (index: number) => {
-    setImages((prev) => prev.filter((_, i) => i !== index));
+  const handleFileSelect = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const newFiles = Array.from(files);
+
+    // Check total count
+    if (selectedFiles.length + newFiles.length > MAX_FILES) {
+      setError(`Максимальное количество изображений: ${MAX_FILES}`);
+      // Reset input
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+      return;
+    }
+
+    // Validate each file
+    for (const file of newFiles) {
+      const validationError = validateFile(file);
+      if (validationError) {
+        setError(validationError);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+        return;
+      }
+    }
+
+    // Create previews
+    const newPreviews = newFiles.map((file) => URL.createObjectURL(file));
+
+    setSelectedFiles((prev) => [...prev, ...newFiles]);
+    setPreviewUrls((prev) => [...prev, ...newPreviews]);
+    setError('');
+
+    // Reset input so the same file can be selected again
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
   };
 
-  const updateImage = (index: number, value: string) => {
-    setImages((prev) => prev.map((img, i) => (i === index ? value : img)));
+  const removeFile = (index: number) => {
+    URL.revokeObjectURL(previewUrls[index]);
+    setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
+    setPreviewUrls((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  // Drag and drop handlers
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const files = Array.from(e.dataTransfer.files).filter(
+      (f) => f.type.startsWith('image/')
+    );
+
+    if (files.length === 0) {
+      setError('Выберите файлы изображений');
+      return;
+    }
+
+    // Check total count
+    if (selectedFiles.length + files.length > MAX_FILES) {
+      setError(`Максимальное количество изображений: ${MAX_FILES}`);
+      return;
+    }
+
+    // Validate
+    for (const file of files) {
+      const validationError = validateFile(file);
+      if (validationError) {
+        setError(validationError);
+        return;
+      }
+    }
+
+    const newPreviews = files.map((file) => URL.createObjectURL(file));
+    setSelectedFiles((prev) => [...prev, ...files]);
+    setPreviewUrls((prev) => [...prev, ...newPreviews]);
+    setError('');
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
 
-    // Валидация геолокации в ручном режиме
+    // Validate images
+    if (selectedFiles.length === 0) {
+      setError('Добавьте хотя бы одно изображение');
+      return;
+    }
+
+    // Validate geolocation in manual mode
     if (locationMode === 'manual' && !manualLocation) {
       setError('Пожалуйста, выберите точку на карте');
       return;
@@ -76,7 +189,10 @@ export default function ItemForm() {
     setIsSubmitting(true);
 
     try {
-      const imageData = images.filter((img) => img.trim() !== '');
+      // Upload images first
+      setIsUploading(true);
+      const imageUrls = await uploadImages(selectedFiles);
+      setIsUploading(false);
 
       const finalLat = locationMode === 'gps' ? latitude : manualLocation?.lat;
       const finalLng = locationMode === 'gps' ? longitude : manualLocation?.lng;
@@ -87,7 +203,7 @@ export default function ItemForm() {
         pricePerDay: Number(pricePerDay),
         depositAmount: Number(depositAmount),
         category: category.trim(),
-        images: imageData,
+        images: imageUrls,
         latitude: finalLat,
         longitude: finalLng,
       };
@@ -95,6 +211,7 @@ export default function ItemForm() {
       const result = await createItem(data);
       router.push(`/items/${result.id}`);
     } catch (err) {
+      setIsUploading(false);
       setError(err instanceof Error ? err.message : 'Ошибка при создании вещи');
     } finally {
       setIsSubmitting(false);
@@ -187,44 +304,86 @@ export default function ItemForm() {
         />
       </div>
 
-      {/* Images */}
+      {/* Images Upload */}
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">
-          URL изображений
+          Изображения *
         </label>
-        <div className="space-y-3">
-          {images.map((img, index) => (
-            <div key={index} className="flex gap-2">
-              <input
-                type="url"
-                value={img}
-                onChange={(e) => updateImage(index, e.target.value)}
-                placeholder="https://example.com/image.jpg"
-                className="flex-1 rounded-lg border border-gray-300 px-4 py-2.5 text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              />
-              {images.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => removeImageField(index)}
-                  className="px-3 py-2.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 focus:outline-none focus:ring-2 focus:ring-red-500/20"
-                  aria-label="Удалить поле изображения"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          ))}
-          <button
-            type="button"
-            onClick={addImageField}
-            className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 focus:outline-none"
+        <p className="text-xs text-gray-500 mb-3">
+          JPG, PNG, BMP • До {MAX_FILES} файлов • До 5 MB каждый
+        </p>
+
+        {/* Drop zone */}
+        <div
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-6 py-8 text-center transition-colors hover:border-blue-400 hover:bg-blue-50/50 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+        >
+          <svg
+            className="h-10 w-10 text-gray-400"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-blue-300 text-blue-600 font-bold">
-              +
-            </span>
-            Добавить URL изображения
-          </button>
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={1.5}
+              d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909M3.75 21h16.5A2.25 2.25 0 0022.5 18.75V5.25A2.25 2.25 0 0020.25 3H3.75A2.25 2.25 0 001.5 5.25v13.5A2.25 2.25 0 003.75 21z"
+            />
+          </svg>
+          <p className="mt-2 text-sm text-gray-600">
+            <span className="font-medium text-blue-600">Нажмите для выбора</span> или перетащите
+            изображения
+          </p>
         </div>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/bmp"
+          onChange={handleFileSelect}
+          className="hidden"
+          aria-label="Выбрать файлы изображений"
+        />
+
+        {/* Preview grid */}
+        {previewUrls.length > 0 && (
+          <div className="mt-4">
+            <div className="flex flex-wrap gap-3">
+              {previewUrls.map((url, index) => (
+                <div key={index} className="relative group">
+                  <img
+                    src={url}
+                    alt={`Изображение ${index + 1}`}
+                    className="h-20 w-20 rounded-lg object-cover border border-gray-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeFile(index)}
+                    className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-500/20"
+                    aria-label={`Удалить изображение ${index + 1}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-gray-500">
+              {selectedFiles.length} из {MAX_FILES} изображений
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Geolocation */}
@@ -316,7 +475,7 @@ export default function ItemForm() {
         disabled={isSubmitting}
         className="w-full rounded-lg bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {isSubmitting ? 'Создание...' : 'Создать вещь'}
+        {isUploading ? 'Загрузка изображений...' : isSubmitting ? 'Создание...' : 'Создать вещь'}
       </button>
     </form>
   );

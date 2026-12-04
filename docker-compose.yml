@@ -36,6 +36,8 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+    volumes:
+      - uploads_data:/app/public/uploads
     networks:
       - app-network
 
@@ -61,6 +63,7 @@ services:
 
 volumes:
   postgres_data:
+  uploads_data:
 
 networks:
   app-network:
