@@ -1,27 +1,60 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef, type FormEvent, type ChangeEvent } from 'react';
-import { createItem, type CreateItemInput } from '@/actions/item-actions';
+import { createItem, updateItem, type CreateItemInput } from '@/actions/item-actions';
 import { uploadImages } from '@/actions/upload-actions';
 import { useRouter } from 'next/navigation';
 import LocationPicker from './LocationPicker';
+
+export interface ItemFormInitialValues {
+  id: string;
+  title: string;
+  description: string;
+  pricePerDay: number;
+  depositAmount: number;
+  category: string;
+  images: string[];
+  latitude: number | null;
+  longitude: number | null;
+}
 
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/bmp'];
 
-export default function ItemForm() {
+interface ItemFormProps {
+  initialValues?: ItemFormInitialValues;
+}
+
+export default function ItemForm({ initialValues }: ItemFormProps) {
   const router = useRouter();
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [pricePerDay, setPricePerDay] = useState('');
-  const [depositAmount, setDepositAmount] = useState('');
-  const [category, setCategory] = useState('');
-  const [latitude, setLatitude] = useState<number | undefined>(undefined);
-  const [longitude, setLongitude] = useState<number | undefined>(undefined);
-  const [locationStatus, setLocationStatus] = useState<'loading' | 'success' | 'error'>('loading');
-  const [locationMode, setLocationMode] = useState<'gps' | 'manual'>('gps');
-  const [manualLocation, setManualLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const isEditMode = Boolean(initialValues);
+  const [title, setTitle] = useState(initialValues?.title ?? '');
+  const [description, setDescription] = useState(initialValues?.description ?? '');
+  const [pricePerDay, setPricePerDay] = useState(
+    initialValues ? String(initialValues.pricePerDay) : ''
+  );
+  const [depositAmount, setDepositAmount] = useState(
+    initialValues ? String(initialValues.depositAmount) : ''
+  );
+  const [category, setCategory] = useState(initialValues?.category ?? '');
+  const [latitude, setLatitude] = useState<number | undefined>(
+    initialValues?.latitude ?? undefined
+  );
+  const [longitude, setLongitude] = useState<number | undefined>(
+    initialValues?.longitude ?? undefined
+  );
+  const [locationStatus, setLocationStatus] = useState<'loading' | 'success' | 'error'>(
+    initialValues?.latitude != null && initialValues?.longitude != null ? 'success' : 'loading'
+  );
+  const [locationMode, setLocationMode] = useState<'gps' | 'manual'>(
+    initialValues?.latitude != null && initialValues?.longitude != null ? 'manual' : 'gps'
+  );
+  const [manualLocation, setManualLocation] = useState<{ lat: number; lng: number } | null>(
+    initialValues?.latitude != null && initialValues?.longitude != null
+      ? { lat: initialValues.latitude, lng: initialValues.longitude }
+      : null
+  );
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -30,6 +63,11 @@ export default function ItemForm() {
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Existing images (edit mode)
+  const [existingImages, setExistingImages] = useState<string[]>(
+    initialValues?.images ?? []
+  );
 
   const fetchLocation = useCallback(() => {
     if (!navigator.geolocation) {
@@ -170,12 +208,19 @@ export default function ItemForm() {
     setError('');
   };
 
+  const removeExistingImage = (index: number) => {
+    setExistingImages((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
 
-    // Validate images
-    if (selectedFiles.length === 0) {
+    // Validate images: в режиме редактирования достаточно существующих или новых
+    const hasImages = isEditMode
+      ? selectedFiles.length > 0 || existingImages.length > 0
+      : selectedFiles.length > 0;
+    if (!hasImages) {
       setError('Добавьте хотя бы одно изображение');
       return;
     }
@@ -189,30 +234,56 @@ export default function ItemForm() {
     setIsSubmitting(true);
 
     try {
-      // Upload images first
-      setIsUploading(true);
-      const imageUrls = await uploadImages(selectedFiles);
-      setIsUploading(false);
+      // Upload new images (если выбраны)
+      let newImageUrls: string[] = [];
+      if (selectedFiles.length > 0) {
+        setIsUploading(true);
+        newImageUrls = await uploadImages(selectedFiles);
+        setIsUploading(false);
+      }
 
       const finalLat = locationMode === 'gps' ? latitude : manualLocation?.lat;
       const finalLng = locationMode === 'gps' ? longitude : manualLocation?.lng;
 
-      const data: CreateItemInput = {
-        title: title.trim(),
-        description: description.trim(),
-        pricePerDay: Number(pricePerDay),
-        depositAmount: Number(depositAmount),
-        category: category.trim(),
-        images: imageUrls,
-        latitude: finalLat,
-        longitude: finalLng,
-      };
+      const finalImages = [...existingImages, ...newImageUrls];
 
-      const result = await createItem(data);
-      router.push(`/items/${result.id}`);
+      if (isEditMode && initialValues) {
+        const result = await updateItem({
+          id: initialValues.id,
+          title: title.trim(),
+          description: description.trim(),
+          pricePerDay: Number(pricePerDay),
+          depositAmount: Number(depositAmount),
+          category: category.trim(),
+          images: finalImages,
+          latitude: finalLat,
+          longitude: finalLng,
+        });
+        router.push(`/items/${result.id}`);
+      } else {
+        const data: CreateItemInput = {
+          title: title.trim(),
+          description: description.trim(),
+          pricePerDay: Number(pricePerDay),
+          depositAmount: Number(depositAmount),
+          category: category.trim(),
+          images: finalImages,
+          latitude: finalLat,
+          longitude: finalLng,
+        };
+
+        const result = await createItem(data);
+        router.push(`/items/${result.id}`);
+      }
     } catch (err) {
       setIsUploading(false);
-      setError(err instanceof Error ? err.message : 'Ошибка при создании вещи');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEditMode
+            ? 'Ошибка при сохранении вещи'
+            : 'Ошибка при создании вещи'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -307,11 +378,39 @@ export default function ItemForm() {
       {/* Images Upload */}
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-2">
-          Изображения *
+          Изображения {isEditMode ? '' : '*'}
         </label>
         <p className="text-xs text-gray-500 mb-3">
-          JPG, PNG, BMP • До {MAX_FILES} файлов • До 5 MB каждый
+          {isEditMode
+            ? 'Можно оставить текущие изображения или добавить новые. JPG, PNG, BMP • До 5 MB каждый'
+            : `JPG, PNG, BMP • До ${MAX_FILES} файлов • До 5 MB каждый`}
         </p>
+
+        {/* Existing images (edit mode) */}
+        {isEditMode && existingImages.length > 0 && (
+          <div className="mb-4">
+            <p className="text-xs text-gray-500 mb-2">Текущие изображения</p>
+            <div className="flex flex-wrap gap-3">
+              {existingImages.map((url, index) => (
+                <div key={url} className="relative group">
+                  <img
+                    src={url}
+                    alt={`Изображение ${index + 1}`}
+                    className="h-20 w-20 rounded-lg object-cover border border-gray-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => removeExistingImage(index)}
+                    className="absolute -top-2 -right-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white text-xs opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-red-500/20"
+                    aria-label={`Удалить изображение ${index + 1}`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Drop zone */}
         <div
@@ -380,7 +479,10 @@ export default function ItemForm() {
               ))}
             </div>
             <p className="mt-2 text-xs text-gray-500">
-              {selectedFiles.length} из {MAX_FILES} изображений
+              Новых изображений: {selectedFiles.length}
+              {isEditMode
+                ? ` • Будет сохранено всего: ${existingImages.length + selectedFiles.length}`
+                : ` из ${MAX_FILES}`}
             </p>
           </div>
         )}
@@ -475,7 +577,15 @@ export default function ItemForm() {
         disabled={isSubmitting}
         className="w-full rounded-lg bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50"
       >
-        {isUploading ? 'Загрузка изображений...' : isSubmitting ? 'Создание...' : 'Создать вещь'}
+        {isUploading
+          ? 'Загрузка изображений...'
+          : isSubmitting
+            ? isEditMode
+              ? 'Сохранение...'
+              : 'Создание...'
+            : isEditMode
+              ? 'Сохранить изменения'
+              : 'Создать вещь'}
       </button>
     </form>
   );

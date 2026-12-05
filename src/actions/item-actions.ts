@@ -1,10 +1,23 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { Decimal } from "@prisma/client/runtime/library";
 
 export interface CreateItemInput {
+  title: string;
+  description: string;
+  pricePerDay: number;
+  depositAmount: number;
+  category: string;
+  images: string[];
+  latitude?: number;
+  longitude?: number;
+}
+
+export interface UpdateItemInput {
+  id: string;
   title: string;
   description: string;
   pricePerDay: number;
@@ -264,6 +277,125 @@ const items = await prisma.item.findMany({
   },
 });
 
-return items.map(item => sanitizeDecimal(item));
+  return items.map(item => sanitizeDecimal(item));
 }
 
+// ─── Update Item ───────────────────────────────────────────────
+
+export async function updateItem(data: UpdateItemInput) {
+  const session = await auth();
+
+  if (!session?.user?.id) {
+    throw new Error("Требуется авторизация для редактирования вещи");
+  }
+
+  const { id, title, description, pricePerDay, depositAmount, category, images, latitude, longitude } = data;
+
+  if (!id) {
+    throw new Error("Не указан идентификатор вещи");
+  }
+
+  // Серверная валидация (как при создании)
+  if (!title || title.trim().length === 0) {
+    throw new Error("Название не может быть пустым");
+  }
+  if (!description || description.trim().length === 0) {
+    throw new Error("Описание не может быть пустым");
+  }
+  if (!category || category.trim().length === 0) {
+    throw new Error("Категория не может быть пустой");
+  }
+  if (pricePerDay == null || pricePerDay <= 0) {
+    throw new Error("Цена за день должна быть больше 0");
+  }
+  if (depositAmount == null || depositAmount < 0) {
+    throw new Error("Залог не может быть отрицательным");
+  }
+  if (!Array.isArray(images) || images.length === 0) {
+    throw new Error("Необходимо хотя бы одно изображение");
+  }
+
+  // Проверяем, что вещь существует и принадлежит текущему пользователю
+  const existingItem = await prisma.item.findUnique({
+    where: { id },
+    select: { ownerId: true },
+  });
+
+  if (!existingItem) {
+    throw new Error("Вещь не найдена");
+  }
+
+  if (existingItem.ownerId !== session.user.id) {
+    throw new Error("У вас нет прав для редактирования этой вещи");
+  }
+
+  const updatedItem = await prisma.item.update({
+    where: { id },
+    data: {
+      title,
+      description,
+      pricePerDay: new Decimal(pricePerDay),
+      depositAmount: new Decimal(depositAmount),
+      category,
+      images,
+      latitude: latitude ?? null,
+      longitude: longitude ?? null,
+    },
+  });
+
+  revalidatePath("/items");
+  revalidatePath(`/items/${id}`);
+  revalidatePath("/dashboard");
+
+  return sanitizeDecimal(updatedItem);
+}
+
+// ─── Delete Item ───────────────────────────────────────────────
+
+export async function deleteItem(id: string) {
+  const session = await auth();
+
+  if (!session?.user?.id) {
+    throw new Error("Требуется авторизация для удаления вещи");
+  }
+
+  if (!id) {
+    throw new Error("Не указан идентификатор вещи");
+  }
+
+  const item = await prisma.item.findUnique({
+    where: { id },
+    select: { ownerId: true },
+  });
+
+  if (!item) {
+    throw new Error("Вещь не найдена");
+  }
+
+  if (item.ownerId !== session.user.id) {
+    throw new Error("У вас нет прав для удаления этой вещи");
+  }
+
+  // Не удаляем вещь с активными бронированиями (PENDING, CONFIRMED, ACTIVE, RETURNED)
+  const activeBookingsCount = await prisma.booking.count({
+    where: {
+      itemId: id,
+      status: {
+        in: ["PENDING", "CONFIRMED", "ACTIVE", "RETURNED"],
+      },
+    },
+  });
+
+  if (activeBookingsCount > 0) {
+    throw new Error(
+      "Нельзя удалить вещь с активными бронированиями. Дождитесь их завершения или отмены."
+    );
+  }
+
+  await prisma.item.delete({
+    where: { id },
+  });
+
+  revalidatePath("/items");
+  revalidatePath("/dashboard");
+}

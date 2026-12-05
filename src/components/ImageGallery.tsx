@@ -36,11 +36,11 @@ export default function ImageGallery({ images, title }: ImageGalleryProps) {
   return (
     <div className="space-y-3">
       {/* Главное изображение */}
-      <div className="overflow-hidden rounded-xl bg-gray-100">
+      <div className="flex justify-center overflow-hidden rounded-xl bg-gray-100">
         <img
           src={images[currentIndex]}
           alt={`${title} — изображение ${currentIndex + 1}`}
-          className="h-80 w-full object-cover transition-opacity duration-200"
+          className="h-80 w-auto max-w-full object-contain transition-opacity duration-200"
         />
       </div>
 
