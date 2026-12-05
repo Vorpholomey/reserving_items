@@ -20,8 +20,8 @@ export interface ItemWithOwner {
   ownerId: string;
   title: string;
   description: string;
-  pricePerDay: Decimal | number;
-  depositAmount: Decimal | number;
+  pricePerDay: number;
+  depositAmount: number;
   latitude: number | null;
   longitude: number | null;
   category: string;
@@ -40,8 +40,8 @@ export interface ItemWithDistance {
   ownerId: string;
   title: string;
   description: string;
-  pricePerDay: Decimal | number;
-  depositAmount: Decimal | number;
+  pricePerDay: number;
+  depositAmount: number;
   lat: number | null;
   lng: number | null;
   category: string;
@@ -49,6 +49,20 @@ export interface ItemWithDistance {
   isActive: boolean;
   createdAt: Date;
   distance: number;
+}
+
+// ─── Helper: Convert Prisma Decimal fields to plain numbers ─────────
+
+function sanitizeDecimal<T extends { pricePerDay: Decimal | number; depositAmount: Decimal | number | null }>(obj: T): T & { pricePerDay: number; depositAmount: number | null } {
+  return {
+    ...obj,
+    pricePerDay: typeof (obj.pricePerDay as any).toNumber === "function" ? (obj.pricePerDay as any).toNumber() : Number(obj.pricePerDay),
+    depositAmount: obj.depositAmount == null
+      ? null
+      : typeof (obj.depositAmount as any).toNumber === "function"
+        ? (obj.depositAmount as any).toNumber()
+        : Number(obj.depositAmount),
+  } as T & { pricePerDay: number; depositAmount: number | null };
 }
 
 // ─── Create Item ───────────────────────────────────────────────
@@ -93,7 +107,7 @@ export async function createItem(data: CreateItemInput) {
     },
   });
 
-  return item;
+  return sanitizeDecimal(item);
 }
 
 // ─── Get Active Items (with optional geo-filter) ──────────────────────────
@@ -153,7 +167,7 @@ export async function getActiveItems(options?: {
       ORDER BY distance
     `;
 
-    return results;
+    return results.map(r => sanitizeDecimal(r as any)) as unknown as ItemWithDistance[];
   }
 
   // Без гео-фильтра — обычный запрос через Prisma
@@ -175,7 +189,7 @@ export async function getActiveItems(options?: {
     },
   });
 
-  return items as unknown as ItemWithOwner[];
+  return items.map(item => sanitizeDecimal(item)) as unknown as ItemWithOwner[];
 }
 
 // ─── Get Item by ID ─────────────────────────────────────────────
@@ -198,7 +212,7 @@ export async function getItemById(id: string) {
     throw new Error("Вещь не найдена");
   }
 
-  return item as unknown as ItemWithOwner;
+  return sanitizeDecimal(item) as unknown as ItemWithOwner;
 }
 
 // ─── Update Item Status (activate / deactivate) ──────────────────────
@@ -228,7 +242,7 @@ export async function updateItemStatus(id: string, isActive: boolean) {
     where: { id },
     data: { isActive },
   });
-return updatedItem;
+return sanitizeDecimal(updatedItem);
 }
 
 // ─── Get My Items (by owner) ────────────────────────────────────────
@@ -250,6 +264,6 @@ const items = await prisma.item.findMany({
   },
 });
 
-return items;
+return items.map(item => sanitizeDecimal(item));
 }
 
